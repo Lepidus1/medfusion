@@ -1,0 +1,74 @@
+version: "3.9"
+
+services:
+  # -----------------------------------------------------------------------
+  # Ollama — runs MedGemma 4B locally on the VPS
+  # -----------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: medfusion-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"      # Expose only if you need direct access; remove for production
+    # Uncomment to enable GPU support (requires NVIDIA Container Toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # -----------------------------------------------------------------------
+  # MedFusion Backend — Express + SQLite + Ollama client
+  # -----------------------------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: medfusion-backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - NODE_ENV=production
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - DB_PATH=/app/data/medfusion.db
+    volumes:
+      - medfusion_data:/app/data
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # -----------------------------------------------------------------------
+  # MedFusion Frontend — React dashboard served by nginx
+  # -----------------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: medfusion-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"      # HTTP — put Caddy/Nginx/Traefik in front for HTTPS
+    depends_on:
+      - backend
+
+volumes:
+  ollama_data:
+    name: medfusion-ollama-data
+  medfusion_data:
+    name: medfusion-app-data
